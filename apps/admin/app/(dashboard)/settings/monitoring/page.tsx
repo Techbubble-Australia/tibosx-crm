@@ -93,7 +93,7 @@ export default function MonitoringSettingsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Employee monitoring</h2>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Monitoring settings</h2>
           <p className="text-sm text-gray-500 dark:text-gray-400">
             Controls the desktop monitor agent. Capture interval and idle settings are pushed to enrolled devices.
           </p>
