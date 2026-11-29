@@ -1840,6 +1840,10 @@ model MonitoringSettings {
   enabled                Boolean  @default(false)
   /// Seconds between screenshot captures on enrolled devices.
   captureIntervalSeconds Int      @default(300)
+  /// When false, heartbeats always credit as active (no idle split).
+  idleTrackingEnabled    Boolean  @default(true)
+  /// Seconds without mouse/keyboard input before the agent reports idle.
+  idleThresholdSeconds   Int      @default(60)
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 }
@@ -1874,8 +1878,10 @@ model MonitoringSession {
   startedAt       DateTime  @default(now())
   lastHeartbeatAt DateTime  @default(now())
   endedAt         DateTime?
-  /// Milliseconds of credited online time (sum of heartbeat gaps ≤ stale threshold). Not wall-clock.
+  /// Milliseconds with recent keyboard/mouse input (heartbeat gaps while not idle).
   activeMs        BigInt    @default(0)
+  /// Milliseconds online but idle (no keyboard/mouse beyond idle threshold).
+  idleMs          BigInt    @default(0)
   screenshots     MonitoringScreenshot[]
 
   @@index([adminUserId, startedAt])

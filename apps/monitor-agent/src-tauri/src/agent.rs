@@ -1,4 +1,5 @@
 use crate::config;
+use crate::idle;
 use crate::permissions;
 use crate::store::AgentStore;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ pub struct AgentRuntime {
     monitoring_active: Arc<AtomicBool>,
     enabled: bool,
     capture_interval_seconds: u64,
+    idle_tracking_enabled: bool,
+    idle_threshold_seconds: u64,
     last_error: Option<String>,
     loop_started: bool,
 }
@@ -46,6 +49,18 @@ struct EnrollData {
     email: String,
     enabled: bool,
     capture_interval_seconds: u64,
+    #[serde(default = "default_idle_tracking_enabled")]
+    idle_tracking_enabled: bool,
+    #[serde(default = "default_idle_threshold")]
+    idle_threshold_seconds: u64,
+}
+
+fn default_idle_threshold() -> u64 {
+    60
+}
+
+fn default_idle_tracking_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -58,6 +73,10 @@ struct ConfigResponse {
 struct ConfigData {
     enabled: bool,
     capture_interval_seconds: u64,
+    #[serde(default = "default_idle_tracking_enabled")]
+    idle_tracking_enabled: bool,
+    #[serde(default = "default_idle_threshold")]
+    idle_threshold_seconds: u64,
 }
 
 impl AgentRuntime {
@@ -69,6 +88,8 @@ impl AgentRuntime {
             monitoring_active: Arc::new(AtomicBool::new(false)),
             enabled: false,
             capture_interval_seconds: 300,
+            idle_tracking_enabled: true,
+            idle_threshold_seconds: 60,
             last_error: None,
             loop_started: false,
         }
@@ -154,6 +175,8 @@ impl AgentRuntime {
         self.store.email = Some(parsed.data.email);
         self.enabled = parsed.data.enabled;
         self.capture_interval_seconds = parsed.data.capture_interval_seconds.max(60);
+        self.idle_tracking_enabled = parsed.data.idle_tracking_enabled;
+        self.idle_threshold_seconds = parsed.data.idle_threshold_seconds.max(15);
         self.store.save()?;
         self.last_error = None;
         Ok(())
@@ -177,6 +200,8 @@ impl AgentRuntime {
         let api = self.store.api_base_url.clone();
         let active = self.monitoring_active.clone();
         let mut interval_secs = self.capture_interval_seconds.max(60);
+        let mut idle_tracking = self.idle_tracking_enabled;
+        let mut idle_threshold_secs = self.idle_threshold_seconds.max(15);
 
         tauri::async_runtime::spawn(async move {
             let client = reqwest::Client::new();
@@ -203,11 +228,15 @@ impl AgentRuntime {
                     if let Ok(cfg) = fetch_config(&client, &api, &token).await {
                         enabled = cfg.enabled;
                         interval_secs = cfg.capture_interval_seconds.max(60);
+                        idle_tracking = cfg.idle_tracking_enabled;
+                        idle_threshold_secs = cfg.idle_threshold_seconds.max(15);
                     }
                     last_config = std::time::Instant::now();
                 }
 
-                let _ = post_heartbeat(&client, &api, &token).await;
+                let idle = idle_tracking
+                    && idle::is_idle(Duration::from_secs(idle_threshold_secs));
+                let _ = post_heartbeat(&client, &api, &token, idle).await;
 
                 if enabled && last_capture.elapsed() >= Duration::from_secs(interval_secs) {
                     match capture_png_bytes() {
@@ -231,6 +260,8 @@ impl AgentRuntime {
     pub async fn end_session(&mut self) -> Result<(), String> {
         self.monitoring_active.store(false, Ordering::Relaxed);
         if let Some(token) = &self.store.token {
+            let idle = self.idle_tracking_enabled
+                && idle::is_idle(Duration::from_secs(self.idle_threshold_seconds.max(15)));
             let client = reqwest::Client::new();
             let url = format!(
                 "{}/api/monitor/session/end",
@@ -239,6 +270,7 @@ impl AgentRuntime {
             let _ = client
                 .post(url)
                 .bearer_auth(token)
+                .json(&serde_json::json!({ "idle": idle }))
                 .send()
                 .await;
         }
@@ -277,11 +309,17 @@ async fn fetch_config(
     Ok(parsed.data)
 }
 
-async fn post_heartbeat(client: &reqwest::Client, api: &str, token: &str) -> Result<(), String> {
+async fn post_heartbeat(
+    client: &reqwest::Client,
+    api: &str,
+    token: &str,
+    idle: bool,
+) -> Result<(), String> {
     let url = format!("{}/api/monitor/heartbeat", api.trim_end_matches('/'));
     let res = client
         .post(url)
         .bearer_auth(token)
+        .json(&serde_json::json!({ "idle": idle }))
         .send()
         .await
         .map_err(|e| e.to_string())?;

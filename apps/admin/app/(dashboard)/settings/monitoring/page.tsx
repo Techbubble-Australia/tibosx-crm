@@ -9,6 +9,8 @@ type MonitoringSettings = {
   id: string;
   enabled: boolean;
   captureIntervalSeconds: number;
+  idleTrackingEnabled?: boolean;
+  idleThresholdSeconds?: number;
   updatedAt?: string;
 };
 
@@ -16,6 +18,8 @@ export default function MonitoringSettingsPage() {
   const [settings, setSettings] = useState<MonitoringSettings | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [intervalMinutes, setIntervalMinutes] = useState(5);
+  const [idleTrackingEnabled, setIdleTrackingEnabled] = useState(true);
+  const [idleThresholdSeconds, setIdleThresholdSeconds] = useState(60);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
@@ -34,6 +38,8 @@ export default function MonitoringSettingsPage() {
       setSettings(data);
       setEnabled(Boolean(data.enabled));
       setIntervalMinutes(Math.max(1, Math.round((data.captureIntervalSeconds || 300) / 60)));
+      setIdleTrackingEnabled(data.idleTrackingEnabled !== false);
+      setIdleThresholdSeconds(Math.max(15, data.idleThresholdSeconds || 60));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load settings");
     } finally {
@@ -55,7 +61,12 @@ export default function MonitoringSettingsPage() {
       const res = await adminFetch("/api/admin/monitoring/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled, captureIntervalSeconds }),
+        body: JSON.stringify({
+          enabled,
+          captureIntervalSeconds,
+          idleTrackingEnabled,
+          idleThresholdSeconds: Math.round(idleThresholdSeconds),
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -84,9 +95,7 @@ export default function MonitoringSettingsPage() {
         <div>
           <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Employee monitoring</h2>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            Controls the desktop monitor agent. Capture interval is pushed to enrolled devices. Each employee email
-            may be linked to only one active device; linking a new device warns and can replace the old one. Revoke
-            devices from the review page when needed.
+            Controls the desktop monitor agent. Capture interval and idle settings are pushed to enrolled devices.
           </p>
         </div>
         <Link
@@ -131,6 +140,38 @@ export default function MonitoringSettingsPage() {
           />
           <p className="mt-1 text-xs text-gray-500">
             Allowed range: 1–60 minutes ({settings?.captureIntervalSeconds ?? 300}s currently stored).
+          </p>
+        </div>
+
+        <label className="flex items-center gap-3 text-sm text-gray-800 dark:text-gray-100">
+          <input
+            type="checkbox"
+            checked={idleTrackingEnabled}
+            onChange={(e) => setIdleTrackingEnabled(e.target.checked)}
+            className="h-4 w-4 rounded border-gray-300"
+          />
+          Record idle time
+        </label>
+        <p className="text-xs text-gray-500 -mt-3 ml-7">
+          When off, all awake online time counts as active. Idle means no mouse or keyboard for the
+          threshold below.
+        </p>
+
+        <div>
+          <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-200">
+            Idle after (seconds)
+          </label>
+          <input
+            type="number"
+            min={15}
+            max={3600}
+            value={idleThresholdSeconds}
+            disabled={!idleTrackingEnabled}
+            onChange={(e) => setIdleThresholdSeconds(Number(e.target.value) || 60)}
+            className="w-40 rounded-lg border border-gray-200 px-3 py-2 text-sm disabled:opacity-50 dark:border-gray-600 dark:bg-gray-950"
+          />
+          <p className="mt-1 text-xs text-gray-500">
+            No mouse or keyboard for this long counts as idle (15–3600s). Default 60s.
           </p>
         </div>
 

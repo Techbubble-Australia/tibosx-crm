@@ -4,10 +4,13 @@ import path from "path";
 import { prisma } from "@techbubble/database";
 import {
   DEFAULT_CAPTURE_INTERVAL_SECONDS,
+  DEFAULT_IDLE_THRESHOLD_SECONDS,
   generateMonitoringDeviceToken,
   hashMonitoringDeviceToken,
   MAX_CAPTURE_INTERVAL_SECONDS,
+  MAX_IDLE_THRESHOLD_SECONDS,
   MIN_CAPTURE_INTERVAL_SECONDS,
+  MIN_IDLE_THRESHOLD_SECONDS,
 } from "../lib/monitoring-token.js";
 import { persistUploadedBuffer } from "../lib/upload-persist.js";
 import {
@@ -40,7 +43,9 @@ async function getOrCreateSettings() {
     create: {
       id: "default",
       enabled: false,
+      idleTrackingEnabled: true,
       captureIntervalSeconds: DEFAULT_CAPTURE_INTERVAL_SECONDS,
+      idleThresholdSeconds: DEFAULT_IDLE_THRESHOLD_SECONDS,
     },
     update: {},
   });
@@ -60,35 +65,46 @@ function wallClockMs(startedAt: Date, lastHeartbeatAt: Date, endedAt: Date | nul
   return Math.max(0, end.getTime() - startedAt.getTime());
 }
 
+function msToMinutes(ms: number): number {
+  return Math.round(ms / 60000);
+}
+
 /**
- * Online minutes from credited heartbeat time (activeMs). Falls back to wall-clock
- * only for short legacy sessions; long legacy sessions use screenshot spacing so
- * overnight sleep is not counted.
+ * Online / active / idle minutes from credited heartbeat time.
+ * Online = active (input) + idle (awake, no input).
+ * Falls back to wall-clock / screenshot spacing for legacy sessions.
  */
-function sessionDurationMinutes(session: {
+function sessionTimeMinutes(session: {
   startedAt: Date;
   lastHeartbeatAt: Date;
   endedAt: Date | null;
   activeMs?: bigint | number | null;
+  idleMs?: bigint | number | null;
   screenshots?: { capturedAt: Date }[];
-}): number {
-  const credited = Number(session.activeMs ?? 0);
+}): { onlineMinutes: number; activeMinutes: number; idleMinutes: number } {
+  const activeMs = Number(session.activeMs ?? 0);
+  const idleMs = Number(session.idleMs ?? 0);
+  const credited = activeMs + idleMs;
   if (credited > 0) {
-    return Math.round(credited / 60000);
+    return {
+      onlineMinutes: msToMinutes(credited),
+      activeMinutes: msToMinutes(activeMs),
+      idleMinutes: msToMinutes(idleMs),
+    };
   }
 
   const wall = wallClockMs(session.startedAt, session.lastHeartbeatAt, session.endedAt);
-  // Short sessions without activeMs yet — wall clock is fine.
   if (wall <= LEGACY_ACTIVITY_GAP_CAP_MS * 2) {
-    return Math.round(wall / 60000);
+    const mins = msToMinutes(wall);
+    return { onlineMinutes: mins, activeMinutes: mins, idleMinutes: 0 };
   }
 
   const shots = [...(session.screenshots || [])].sort(
     (a, b) => a.capturedAt.getTime() - b.capturedAt.getTime(),
   );
   if (shots.length === 0) {
-    // No activity evidence for a long session — don't credit overnight wall-clock.
-    return Math.round(Math.min(wall, HEARTBEAT_STALE_MS) / 60000);
+    const mins = msToMinutes(Math.min(wall, HEARTBEAT_STALE_MS));
+    return { onlineMinutes: mins, activeMinutes: mins, idleMinutes: 0 };
   }
 
   let ms = 0;
@@ -105,7 +121,19 @@ function sessionDurationMinutes(session: {
     Math.max(0, end.getTime() - shots[shots.length - 1]!.capturedAt.getTime()),
     LEGACY_ACTIVITY_GAP_CAP_MS,
   );
-  return Math.round(ms / 60000);
+  const mins = msToMinutes(ms);
+  return { onlineMinutes: mins, activeMinutes: mins, idleMinutes: 0 };
+}
+
+function sessionDurationMinutes(session: {
+  startedAt: Date;
+  lastHeartbeatAt: Date;
+  endedAt: Date | null;
+  activeMs?: bigint | number | null;
+  idleMs?: bigint | number | null;
+  screenshots?: { capturedAt: Date }[];
+}): number {
+  return sessionTimeMinutes(session).onlineMinutes;
 }
 
 async function estimateActiveMsFromScreenshots(
@@ -158,13 +186,14 @@ async function getOrOpenSession(deviceId: string, adminUserId: string, now = new
         startedAt: now,
         lastHeartbeatAt: now,
         activeMs: BigInt(0),
+        idleMs: BigInt(0),
       },
     });
   }
 
   const gapMs = now.getTime() - open.lastHeartbeatAt.getTime();
   const wallMs = now.getTime() - open.startedAt.getTime();
-  const credited = Number(open.activeMs ?? 0);
+  const credited = Number(open.activeMs ?? 0) + Number(open.idleMs ?? 0);
   const needsSleepSplit = gapMs > HEARTBEAT_STALE_MS;
   // Long wall-clock with little/no credited time ⇒ session spanned sleep before activeMs existed.
   const needsLegacyRepair =
@@ -173,11 +202,11 @@ async function getOrOpenSession(deviceId: string, adminUserId: string, now = new
   if (needsSleepSplit || needsLegacyRepair) {
     const endAt = open.lastHeartbeatAt;
     const estimated = await estimateActiveMsFromScreenshots(open.id, open.startedAt, endAt);
-    const finalActiveMs = BigInt(Math.max(credited, Number(estimated)));
+    const finalActiveMs = BigInt(Math.max(Number(open.activeMs ?? 0), Number(estimated)));
     await prisma.monitoringSession.update({
       where: { id: open.id },
       data: {
-        endedAt: needsSleepSplit ? endAt : endAt,
+        endedAt: endAt,
         activeMs: finalActiveMs,
       },
     });
@@ -188,6 +217,7 @@ async function getOrOpenSession(deviceId: string, adminUserId: string, now = new
         startedAt: now,
         lastHeartbeatAt: now,
         activeMs: BigInt(0),
+        idleMs: BigInt(0),
       },
     });
   }
@@ -195,15 +225,24 @@ async function getOrOpenSession(deviceId: string, adminUserId: string, now = new
   return open;
 }
 
-/** Credit only the heartbeat gap if it looks like continuous awake time. */
-async function touchSessionHeartbeat(sessionId: string, lastHeartbeatAt: Date, now: Date) {
+/** Credit heartbeat gap to active (input) or idle (no input) while awake. */
+async function touchSessionHeartbeat(
+  sessionId: string,
+  lastHeartbeatAt: Date,
+  now: Date,
+  idle = false,
+) {
   const gapMs = Math.max(0, now.getTime() - lastHeartbeatAt.getTime());
   const creditMs = gapMs <= HEARTBEAT_STALE_MS ? gapMs : 0;
   return prisma.monitoringSession.update({
     where: { id: sessionId },
     data: {
       lastHeartbeatAt: now,
-      ...(creditMs > 0 ? { activeMs: { increment: BigInt(creditMs) } } : {}),
+      ...(creditMs > 0
+        ? idle
+          ? { idleMs: { increment: BigInt(creditMs) } }
+          : { activeMs: { increment: BigInt(creditMs) } }
+        : {}),
     },
   });
 }
@@ -295,6 +334,8 @@ router.post("/enroll", async (req, res) => {
         name: user.name,
         enabled: settings.enabled,
         captureIntervalSeconds: settings.captureIntervalSeconds,
+        idleTrackingEnabled: settings.idleTrackingEnabled ?? true,
+        idleThresholdSeconds: settings.idleThresholdSeconds ?? DEFAULT_IDLE_THRESHOLD_SECONDS,
         replacedDeviceId: existing && replaceExisting ? existing.id : null,
       },
     });
@@ -311,6 +352,8 @@ router.get("/config", requireMonitoringDevice, async (req: MonitoringDeviceReque
       data: {
         enabled: settings.enabled,
         captureIntervalSeconds: settings.captureIntervalSeconds,
+        idleTrackingEnabled: settings.idleTrackingEnabled ?? true,
+        idleThresholdSeconds: settings.idleThresholdSeconds ?? DEFAULT_IDLE_THRESHOLD_SECONDS,
         deviceId: req.monitoringDevice!.id,
       },
     });
@@ -324,8 +367,16 @@ router.post("/heartbeat", requireMonitoringDevice, async (req: MonitoringDeviceR
   try {
     const device = req.monitoringDevice!;
     const now = new Date();
+    const settings = await getOrCreateSettings();
+    const idle =
+      (settings.idleTrackingEnabled ?? true) && Boolean(req.body?.idle);
     const openSession = await getOrOpenSession(device.id, device.adminUserId, now);
-    const updated = await touchSessionHeartbeat(openSession.id, openSession.lastHeartbeatAt, now);
+    const updated = await touchSessionHeartbeat(
+      openSession.id,
+      openSession.lastHeartbeatAt,
+      now,
+      idle,
+    );
     await prisma.monitoringDevice.update({
       where: { id: device.id },
       data: { lastSeenAt: now },
@@ -337,6 +388,8 @@ router.post("/heartbeat", requireMonitoringDevice, async (req: MonitoringDeviceR
         startedAt: updated.startedAt,
         lastHeartbeatAt: updated.lastHeartbeatAt,
         activeMs: Number(updated.activeMs ?? 0),
+        idleMs: Number(updated.idleMs ?? 0),
+        idle,
       },
     });
   } catch (err) {
@@ -349,6 +402,9 @@ router.post("/session/end", requireMonitoringDevice, async (req: MonitoringDevic
   try {
     const device = req.monitoringDevice!;
     const now = new Date();
+    const settings = await getOrCreateSettings();
+    const idle =
+      (settings.idleTrackingEnabled ?? true) && Boolean(req.body?.idle);
     const open = await prisma.monitoringSession.findFirst({
       where: { deviceId: device.id, endedAt: null },
       orderBy: { startedAt: "desc" },
@@ -364,7 +420,11 @@ router.post("/session/end", requireMonitoringDevice, async (req: MonitoringDevic
       data: {
         endedAt: creditMs > 0 ? now : open.lastHeartbeatAt,
         lastHeartbeatAt: creditMs > 0 ? now : open.lastHeartbeatAt,
-        ...(creditMs > 0 ? { activeMs: { increment: BigInt(creditMs) } } : {}),
+        ...(creditMs > 0
+          ? idle
+            ? { idleMs: { increment: BigInt(creditMs) } }
+            : { activeMs: { increment: BigInt(creditMs) } }
+          : {}),
       },
     });
     await prisma.monitoringDevice.update({
@@ -402,8 +462,8 @@ router.post(
 
       const device = req.monitoringDevice!;
       const now = new Date();
+      // Session open + lastSeen only — heartbeats own active/idle time credit.
       const session = await getOrOpenSession(device.id, device.adminUserId, now);
-      await touchSessionHeartbeat(session.id, session.lastHeartbeatAt, now);
       await prisma.monitoringDevice.update({
         where: { id: device.id },
         data: { lastSeenAt: now },
@@ -480,17 +540,35 @@ adminRouter.put("/settings", async (req: AuthRequest, res) => {
       }
       captureIntervalSeconds = Math.round(n);
     }
+    const idleTrackingEnabled =
+      typeof req.body?.idleTrackingEnabled === "boolean"
+        ? req.body.idleTrackingEnabled
+        : undefined;
+    let idleThresholdSeconds: number | undefined;
+    if (req.body?.idleThresholdSeconds != null) {
+      const n = Number(req.body.idleThresholdSeconds);
+      if (!Number.isFinite(n) || n < MIN_IDLE_THRESHOLD_SECONDS || n > MAX_IDLE_THRESHOLD_SECONDS) {
+        return res.status(400).json({
+          error: `idleThresholdSeconds must be between ${MIN_IDLE_THRESHOLD_SECONDS} and ${MAX_IDLE_THRESHOLD_SECONDS}`,
+        });
+      }
+      idleThresholdSeconds = Math.round(n);
+    }
 
     const settings = await prisma.monitoringSettings.upsert({
       where: { id: "default" },
       create: {
         id: "default",
         enabled: enabled ?? false,
+        idleTrackingEnabled: idleTrackingEnabled ?? true,
         captureIntervalSeconds: captureIntervalSeconds ?? DEFAULT_CAPTURE_INTERVAL_SECONDS,
+        idleThresholdSeconds: idleThresholdSeconds ?? DEFAULT_IDLE_THRESHOLD_SECONDS,
       },
       update: {
         ...(enabled !== undefined ? { enabled } : {}),
+        ...(idleTrackingEnabled !== undefined ? { idleTrackingEnabled } : {}),
         ...(captureIntervalSeconds !== undefined ? { captureIntervalSeconds } : {}),
+        ...(idleThresholdSeconds !== undefined ? { idleThresholdSeconds } : {}),
       },
     });
     return res.json({ data: settings });
@@ -542,16 +620,21 @@ adminRouter.get("/sessions", async (req: AuthRequest, res) => {
     });
 
     return res.json({
-      data: rows.map((s) => ({
-        id: s.id,
-        startedAt: s.startedAt,
-        lastHeartbeatAt: s.lastHeartbeatAt,
-        endedAt: s.endedAt,
-        onlineMinutes: sessionDurationMinutes(s),
-        screenshotCount: s._count.screenshots,
-        adminUser: s.adminUser,
-        device: s.device,
-      })),
+      data: rows.map((s) => {
+        const times = sessionTimeMinutes(s);
+        return {
+          id: s.id,
+          startedAt: s.startedAt,
+          lastHeartbeatAt: s.lastHeartbeatAt,
+          endedAt: s.endedAt,
+          onlineMinutes: times.onlineMinutes,
+          activeMinutes: times.activeMinutes,
+          idleMinutes: times.idleMinutes,
+          screenshotCount: s._count.screenshots,
+          adminUser: s.adminUser,
+          device: s.device,
+        };
+      }),
     });
   } catch (err) {
     console.error("[admin/monitoring/sessions]", err);

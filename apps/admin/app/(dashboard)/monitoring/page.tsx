@@ -12,6 +12,8 @@ type SessionRow = {
   lastHeartbeatAt: string;
   endedAt: string | null;
   onlineMinutes: number;
+  activeMinutes?: number;
+  idleMinutes?: number;
   screenshotCount: number;
   adminUser: { id: string; email: string; name: string | null };
   device: {
@@ -50,6 +52,8 @@ type UserMonitorSummary = {
   name: string | null;
   email: string;
   totalOnlineMinutes: number;
+  totalActiveMinutes: number;
+  totalIdleMinutes: number;
   sessionCount: number;
   openSessionCount: number;
   screenshotCount: number;
@@ -144,6 +148,8 @@ function buildUserSummaries(
         name: user.name,
         email: user.email,
         totalOnlineMinutes: 0,
+        totalActiveMinutes: 0,
+        totalIdleMinutes: 0,
         sessionCount: 0,
         openSessionCount: 0,
         screenshotCount: 0,
@@ -178,6 +184,8 @@ function buildUserSummaries(
     row.sessions.push(s);
     row.sessionCount += 1;
     row.totalOnlineMinutes += s.onlineMinutes || 0;
+    row.totalActiveMinutes += s.activeMinutes ?? Math.max(0, (s.onlineMinutes || 0) - (s.idleMinutes || 0));
+    row.totalIdleMinutes += s.idleMinutes || 0;
     if (!s.endedAt) row.openSessionCount += 1;
     addDeviceLabel(row, s.device.deviceName || s.device.id.slice(0, 8));
     touchLastSeen(row, s.lastHeartbeatAt || s.startedAt);
@@ -355,7 +363,9 @@ export default function MonitoringReviewPage() {
               <tr>
                 <th className="w-8 px-4 py-3" />
                 <th className="px-4 py-3">User</th>
-                <th className="px-4 py-3">Hours online</th>
+                <th className="px-4 py-3">Online</th>
+                <th className="px-4 py-3">Active</th>
+                <th className="px-4 py-3">Idle</th>
                 <th className="px-4 py-3">Sessions</th>
                 <th className="px-4 py-3">Screenshots</th>
                 <th className="px-4 py-3">Devices</th>
@@ -365,7 +375,7 @@ export default function MonitoringReviewPage() {
             <tbody>
               {users.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                  <td colSpan={9} className="px-4 py-8 text-center text-gray-500">
                     No monitored users yet.
                   </td>
                 </tr>
@@ -397,6 +407,12 @@ export default function MonitoringReviewPage() {
                       <span className="ml-1.5 text-xs font-normal text-gray-400">
                         ({u.totalOnlineMinutes}m)
                       </span>
+                    </td>
+                    <td className="px-4 py-3 tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {formatOnlineHours(u.totalActiveMinutes)}
+                    </td>
+                    <td className="px-4 py-3 tabular-nums text-amber-700 dark:text-amber-400">
+                      {formatOnlineHours(u.totalIdleMinutes)}
                     </td>
                     <td className="px-4 py-3 tabular-nums">
                       {u.sessionCount}
@@ -442,8 +458,9 @@ export default function MonitoringReviewPage() {
                 </div>
                 <div className="text-xs text-gray-500">
                   {selectedUser.email} · {formatOnlineHours(selectedUser.totalOnlineMinutes)} online ·{" "}
-                  {selectedUser.sessionCount} sessions · {selectedUser.screenshotCount} shots ·{" "}
-                  {selectedUser.deviceCount} devices
+                  {formatOnlineHours(selectedUser.totalActiveMinutes)} active ·{" "}
+                  {formatOnlineHours(selectedUser.totalIdleMinutes)} idle · {selectedUser.sessionCount}{" "}
+                  sessions · {selectedUser.screenshotCount} shots · {selectedUser.deviceCount} devices
                 </div>
               </div>
             </div>
@@ -574,13 +591,15 @@ export default function MonitoringReviewPage() {
                     <th className="px-4 py-3">Last seen</th>
                     <th className="px-4 py-3">Ended</th>
                     <th className="px-4 py-3">Online</th>
+                    <th className="px-4 py-3">Active</th>
+                    <th className="px-4 py-3">Idle</th>
                     <th className="px-4 py-3">Shots</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredSessions.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
+                      <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
                         {filterDate
                           ? `No sessions on ${formatDateLabel(filterDate)}.`
                           : "No sessions for this user."}
@@ -600,7 +619,12 @@ export default function MonitoringReviewPage() {
                         </td>
                         <td className="px-4 py-3 tabular-nums">
                           {formatOnlineHours(s.onlineMinutes)}
-                          <span className="ml-1 text-xs text-gray-400">({s.onlineMinutes}m)</span>
+                        </td>
+                        <td className="px-4 py-3 tabular-nums text-emerald-700 dark:text-emerald-400">
+                          {formatOnlineHours(s.activeMinutes ?? s.onlineMinutes)}
+                        </td>
+                        <td className="px-4 py-3 tabular-nums text-amber-700 dark:text-amber-400">
+                          {formatOnlineHours(s.idleMinutes ?? 0)}
                         </td>
                         <td className="px-4 py-3 tabular-nums">{s.screenshotCount}</td>
                       </tr>

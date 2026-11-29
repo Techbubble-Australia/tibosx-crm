@@ -1,5 +1,6 @@
 mod agent;
 mod config;
+mod idle;
 mod permissions;
 mod store;
 

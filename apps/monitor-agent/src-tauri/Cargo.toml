@@ -25,6 +25,7 @@ dirs = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 thiserror = "2"
 hostname = "0.4"
+user-idle = "0.6"
 
 [profile.release]
 panic = "abort"
