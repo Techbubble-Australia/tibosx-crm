@@ -19,6 +19,7 @@ BUILD_ALL=0
 WORKFLOW_REF=""
 API_URL="${MONITOR_API_URL:-}"
 USE_STAGING=0
+TAURI_ROOT="$ROOT_DIR/apps/monitor-agent/src-tauri"
 
 # Read KEY=value from a dotenv file (last match wins). Strips optional quotes.
 read_dotenv_key() {
@@ -70,7 +71,9 @@ while [ "$i" -lt "${#ARGS[@]}" ]; do
   arg="${ARGS[$i]}"
   case "$arg" in
     --dev|-d) MODE="dev" ;;
-    --mac) TARGET="mac" ;;
+    --mac|--mac-universal) TARGET="mac" ;;
+    --mac-arm|--mac-apple-silicon) TARGET="mac-arm" ;;
+    --mac-intel) TARGET="mac-intel" ;;
     --win) TARGET="win" ;;
     --linux) TARGET="linux" ;;
     --all) BUILD_ALL=1 ;;
@@ -106,6 +109,13 @@ Usage:
   ./scripts/build-monitor-agent.sh --dev
   ./scripts/build-monitor-agent.sh --dev --staging
   ./scripts/build-monitor-agent.sh --mac --staging
+  ./scripts/build-monitor-agent.sh --mac-intel --staging
+
+macOS targets (local, requires Xcode + rustup targets):
+  (default on Mac)  host arch only (Apple Silicon → aarch64 DMG)
+  --mac             universal DMG (Apple Silicon + Intel)
+  --mac-intel       Intel-only DMG (x86_64)
+  --mac-arm         Apple Silicon-only DMG (aarch64)
 
 --staging loads MONITOR_API_URL_STAGING from (first hit wins):
   apps/monitor-agent/.env
@@ -216,10 +226,31 @@ if [ "$MODE" = "dev" ]; then
   exec pnpm --filter @techbubble/monitor-agent tauri:dev
 fi
 
+ensure_rust_targets() {
+  local t
+  for t in "$@"; do
+    if ! rustup target list --installed | grep -qx "$t"; then
+      echo "==> rustup target add $t"
+      rustup target add "$t"
+    fi
+  done
+}
+
 case "$TARGET" in
   mac)
-    echo "==> Building macOS universal agent…"
+    echo "==> Building macOS universal agent (Apple Silicon + Intel)…"
+    ensure_rust_targets aarch64-apple-darwin x86_64-apple-darwin
     pnpm --filter @techbubble/monitor-agent tauri:build:mac
+    ;;
+  mac-arm)
+    echo "==> Building macOS Apple Silicon agent…"
+    ensure_rust_targets aarch64-apple-darwin
+    pnpm --filter @techbubble/monitor-agent tauri:build:mac-arm
+    ;;
+  mac-intel)
+    echo "==> Building macOS Intel agent…"
+    ensure_rust_targets x86_64-apple-darwin
+    pnpm --filter @techbubble/monitor-agent tauri:build:mac-intel
     ;;
   win)
     echo "==> Building Windows agent…"
@@ -235,15 +266,17 @@ case "$TARGET" in
     ;;
 esac
 
-BUNDLE_DIR="$ROOT_DIR/apps/monitor-agent/src-tauri/target/release/bundle"
+TARGET_ROOT="${CARGO_TARGET_DIR:-$TAURI_ROOT/target}"
 INSTALLERS_DIR="$ROOT_DIR/apps/monitor-agent/installers"
-# Cursor/sandbox builds may redirect cargo output via CARGO_TARGET_DIR — sync into the repo path.
+
+# Cursor/sandbox builds may redirect cargo output via CARGO_TARGET_DIR — sync host release bundle.
+HOST_BUNDLE="$TAURI_ROOT/target/release/bundle"
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
   SRC_BUNDLE="${CARGO_TARGET_DIR%/}/release/bundle"
-  if [ -d "$SRC_BUNDLE" ] && [ "$SRC_BUNDLE" != "$BUNDLE_DIR" ]; then
-    echo "==> Syncing artifacts from CARGO_TARGET_DIR → $BUNDLE_DIR"
-    mkdir -p "$BUNDLE_DIR"
-    rsync -a --delete "$SRC_BUNDLE/" "$BUNDLE_DIR/"
+  if [ -d "$SRC_BUNDLE" ] && [ "$SRC_BUNDLE" != "$HOST_BUNDLE" ]; then
+    echo "==> Syncing artifacts from CARGO_TARGET_DIR → $HOST_BUNDLE"
+    mkdir -p "$HOST_BUNDLE"
+    rsync -a --delete "$SRC_BUNDLE/" "$HOST_BUNDLE/"
   fi
 fi
 
@@ -259,21 +292,34 @@ copy_installers_from() {
     cp -f "$f" "$dest/"
   done < <(find "$src" -maxdepth 1 \( "$@" \) -print0 2>/dev/null)
 }
-if [ -d "$BUNDLE_DIR" ]; then
-  echo "==> Copying installers → $INSTALLERS_DIR"
+
+# Tauri puts cross/universal builds under target/<triple>/release/bundle.
+BUNDLE_CANDIDATES=(
+  "$TARGET_ROOT/release/bundle"
+  "$TARGET_ROOT/universal-apple-darwin/release/bundle"
+  "$TARGET_ROOT/aarch64-apple-darwin/release/bundle"
+  "$TARGET_ROOT/x86_64-apple-darwin/release/bundle"
+  "$TAURI_ROOT/target/release/bundle"
+  "$TAURI_ROOT/target/universal-apple-darwin/release/bundle"
+  "$TAURI_ROOT/target/aarch64-apple-darwin/release/bundle"
+  "$TAURI_ROOT/target/x86_64-apple-darwin/release/bundle"
+)
+
+echo "==> Copying installers → $INSTALLERS_DIR"
+for BUNDLE_DIR in "${BUNDLE_CANDIDATES[@]}"; do
+  [ -d "$BUNDLE_DIR" ] || continue
   # Only package installers (.dmg/.msi/…), never raw .app — Launchpad indexes every .app on disk.
   copy_installers_from "$BUNDLE_DIR/dmg" "$INSTALLERS_DIR/macos" -name "*.dmg"
   copy_installers_from "$BUNDLE_DIR/msi" "$INSTALLERS_DIR/windows" -name "*.msi"
   copy_installers_from "$BUNDLE_DIR/nsis" "$INSTALLERS_DIR/windows" -name "*.exe"
   copy_installers_from "$BUNDLE_DIR/deb" "$INSTALLERS_DIR/linux" -name "*.deb"
   copy_installers_from "$BUNDLE_DIR/appimage" "$INSTALLERS_DIR/linux" -name "*.AppImage"
-  # Drop any leftover .app copies from older builds.
-  rm -rf "$INSTALLERS_DIR/macos/"*.app
-fi
+done
+rm -rf "$INSTALLERS_DIR/macos/"*.app
 
 echo
 echo "Build finished."
 echo "Installers: $INSTALLERS_DIR"
-echo "  (Tauri raw bundle still at $BUNDLE_DIR)"
+echo "  (Tauri raw bundles under $TARGET_ROOT/*/release/bundle or $TARGET_ROOT/release/bundle)"
 find "$INSTALLERS_DIR" -maxdepth 2 \( -name "*.app" -o -name "*.dmg" -o -name "*.msi" -o -name "*.exe" -o -name "*.AppImage" -o -name "*.deb" \) -print 2>/dev/null || true
 

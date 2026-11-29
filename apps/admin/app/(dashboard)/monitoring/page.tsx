@@ -279,6 +279,50 @@ export default function MonitoringReviewPage() {
     });
   }, [selectedUser, filterDate]);
 
+  const detailStats = useMemo(() => {
+    if (!selectedUser) {
+      return {
+        onlineMinutes: 0,
+        activeMinutes: 0,
+        idleMinutes: 0,
+        sessionCount: 0,
+        openSessionCount: 0,
+        screenshotCount: 0,
+        deviceCount: 0,
+      };
+    }
+    if (!filterDate) {
+      return {
+        onlineMinutes: selectedUser.totalOnlineMinutes,
+        activeMinutes: selectedUser.totalActiveMinutes,
+        idleMinutes: selectedUser.totalIdleMinutes,
+        sessionCount: selectedUser.sessionCount,
+        openSessionCount: selectedUser.openSessionCount,
+        screenshotCount: selectedUser.screenshotCount,
+        deviceCount: selectedUser.deviceCount,
+      };
+    }
+    let onlineMinutes = 0;
+    let activeMinutes = 0;
+    let idleMinutes = 0;
+    let openSessionCount = 0;
+    for (const s of filteredSessions) {
+      onlineMinutes += s.onlineMinutes || 0;
+      activeMinutes += s.activeMinutes ?? Math.max(0, (s.onlineMinutes || 0) - (s.idleMinutes || 0));
+      idleMinutes += s.idleMinutes || 0;
+      if (!s.endedAt) openSessionCount += 1;
+    }
+    return {
+      onlineMinutes,
+      activeMinutes,
+      idleMinutes,
+      sessionCount: filteredSessions.length,
+      openSessionCount,
+      screenshotCount: filteredScreenshots.length,
+      deviceCount: selectedUser.deviceCount,
+    };
+  }, [selectedUser, filterDate, filteredSessions, filteredScreenshots]);
+
   const selectedScreenshotsByDate = useMemo(
     () => groupScreenshotsByDate(filteredScreenshots),
     [filteredScreenshots],
@@ -453,15 +497,10 @@ export default function MonitoringReviewPage() {
                 ← All users
               </button>
               <div>
-                <div className="font-medium text-gray-900 dark:text-gray-100">
+                <div className="text-lg font-semibold text-gray-900 dark:text-gray-100">
                   {selectedUser.name || selectedUser.email}
                 </div>
-                <div className="text-xs text-gray-500">
-                  {selectedUser.email} · {formatOnlineHours(selectedUser.totalOnlineMinutes)} online ·{" "}
-                  {formatOnlineHours(selectedUser.totalActiveMinutes)} active ·{" "}
-                  {formatOnlineHours(selectedUser.totalIdleMinutes)} idle · {selectedUser.sessionCount}{" "}
-                  sessions · {selectedUser.screenshotCount} shots · {selectedUser.deviceCount} devices
-                </div>
+                <div className="text-sm text-gray-500 dark:text-gray-400">{selectedUser.email}</div>
               </div>
             </div>
 
@@ -503,6 +542,75 @@ export default function MonitoringReviewPage() {
                 ) : null}
               </div>
             ) : null}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-3 dark:border-sky-900/60 dark:bg-sky-950/40">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-300">
+                Online
+              </div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-sky-800 dark:text-sky-200">
+                {formatOnlineHours(detailStats.onlineMinutes)}
+              </div>
+              <div className="mt-0.5 text-xs text-sky-600/80 dark:text-sky-400">
+                {detailStats.onlineMinutes}m total
+              </div>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 dark:border-emerald-900/60 dark:bg-emerald-950/40">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                Active
+              </div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-800 dark:text-emerald-200">
+                {formatOnlineHours(detailStats.activeMinutes)}
+              </div>
+              <div className="mt-0.5 text-xs text-emerald-600/80 dark:text-emerald-400">Input time</div>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 dark:border-amber-900/60 dark:bg-amber-950/40">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                Idle
+              </div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-amber-800 dark:text-amber-200">
+                {formatOnlineHours(detailStats.idleMinutes)}
+              </div>
+              <div className="mt-0.5 text-xs text-amber-600/80 dark:text-amber-400">No mouse/keys</div>
+            </div>
+            <div className="rounded-xl border border-gray-200 bg-white px-3 py-3 dark:border-gray-700 dark:bg-gray-900">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                Sessions
+              </div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-gray-900 dark:text-gray-100">
+                {detailStats.sessionCount}
+              </div>
+              <div className="mt-0.5 text-xs text-gray-500">
+                {detailStats.openSessionCount > 0
+                  ? `${detailStats.openSessionCount} open`
+                  : "All closed"}
+              </div>
+            </div>
+            <div className="rounded-xl border border-violet-200 bg-violet-50 px-3 py-3 dark:border-violet-900/60 dark:bg-violet-950/40">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-violet-700 dark:text-violet-300">
+                Screenshots
+              </div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-violet-800 dark:text-violet-200">
+                {detailStats.screenshotCount}
+              </div>
+              <div className="mt-0.5 text-xs text-violet-600/80 dark:text-violet-400">
+                {filterDate ? formatDateLabel(filterDate) : "All dates"}
+              </div>
+            </div>
+            <div className="rounded-xl border border-gray-200 bg-white px-3 py-3 dark:border-gray-700 dark:bg-gray-900">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                Devices
+              </div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-gray-900 dark:text-gray-100">
+                {detailStats.deviceCount}
+              </div>
+              <div className="mt-0.5 text-xs text-gray-500">
+                {selectedUser.activeDeviceCount > 0
+                  ? `${selectedUser.activeDeviceCount} active`
+                  : "None active"}
+              </div>
+            </div>
           </div>
 
           <div className="flex gap-2 border-b border-gray-200 dark:border-gray-700">

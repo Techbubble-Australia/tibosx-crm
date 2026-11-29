@@ -38,6 +38,10 @@ The API base URL is **not** shown in the UI. Bake it in at build time:
 ./scripts/build-monitor-agent.sh --dev --staging
 ./scripts/build-monitor-agent.sh --all --staging
 
+# macOS universal (Apple Silicon + Intel) or Intel-only
+./scripts/build-monitor-agent.sh --mac --staging
+./scripts/build-monitor-agent.sh --mac-intel --staging
+
 # or pass explicitly
 ./scripts/build-monitor-agent.sh --api-url=https://api-staging-79b42177.up.railway.app
 ```
@@ -45,6 +49,7 @@ The API base URL is **not** shown in the UI. Bake it in at build time:
 Copy `.env.example` → `.env` and set `MONITOR_API_URL_STAGING`. Dev builds default to `http://localhost:3001` if no URL is set.
 
 Installers: `apps/monitor-agent/installers/` (`macos/`, `windows/`, `linux/`).
+GitHub Actions mac builds produce a **universal** DMG (runs on Intel and Apple Silicon).
 
 ## Permissions
 

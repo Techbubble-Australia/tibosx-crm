@@ -51,6 +51,10 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Add macOS Intel + ARM targets
+        if: matrix.platform == 'macos'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
@@ -81,7 +85,12 @@ jobs:
             exit 1
           fi
           echo "Baking MONITOR_API_URL=${MONITOR_API_URL}"
-          pnpm tauri:build
+          if [ "${{ matrix.platform }}" = "macos" ]; then
+            # Universal binary: Apple Silicon + Intel in one DMG
+            pnpm tauri:build:mac
+          else
+            pnpm tauri:build
+          fi
 
       - name: Upload artifacts (macOS)
         if: matrix.platform == 'macos'
@@ -89,6 +98,8 @@ jobs:
         with:
           name: tibosx-monitor-macos
           path: |
+            apps/monitor-agent/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            apps/monitor-agent/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app
             apps/monitor-agent/src-tauri/target/release/bundle/dmg/*.dmg
             apps/monitor-agent/src-tauri/target/release/bundle/macos/*.app
           if-no-files-found: warn

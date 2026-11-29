@@ -15,7 +15,11 @@ source "$HOME/.cargo/env"   # if cargo is not on PATH yet
 ./scripts/build-monitor-agent.sh --dev
 ./scripts/build-monitor-agent.sh --dev --staging
 
-# macOS + Windows + Linux via GitHub Actions
+# macOS: universal (Apple Silicon + Intel) or Intel-only
+./scripts/build-monitor-agent.sh --mac --staging
+./scripts/build-monitor-agent.sh --mac-intel --staging
+
+# macOS + Windows + Linux via GitHub Actions (mac = universal)
 ./scripts/build-monitor-agent.sh --all --staging
 ```
 
