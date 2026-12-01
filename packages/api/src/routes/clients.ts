@@ -32,6 +32,20 @@ function toNumber(value: { toString(): string } | number | null | undefined): nu
   return typeof value === "number" ? value : Number(value.toString());
 }
 
+function isOpenDeal(o: {
+  active: boolean;
+  status: string;
+  stage?: { name?: string | null; stageType?: string | null } | null;
+}) {
+  if (!o.active) return false;
+  if (o.status === "REJECTED" || o.status === "ACCEPTED") return false;
+  const type = (o.stage?.stageType || "").toLowerCase();
+  if (type === "won" || type === "lost") return false;
+  const name = (o.stage?.name || "").toLowerCase();
+  if (name === "won" || name === "lost") return false;
+  return true;
+}
+
 function serializeClient(row: {
   id: string;
   name: string;
@@ -51,7 +65,9 @@ function serializeClient(row: {
     currency: string;
     status: string;
     active: boolean;
-    stage?: { id: string; name: string } | null;
+    updatedAt?: Date;
+    owner?: { name: string | null; email: string } | null;
+    stage?: { id: string; name: string; stageType?: string | null } | null;
   }>;
   contracts?: Array<{
     id: string;
@@ -60,6 +76,7 @@ function serializeClient(row: {
     status: string;
     consumed: { toString(): string } | number;
     contractValue: { toString(): string } | number;
+    invoices?: Array<{ totalAmount: { toString(): string } | number; status?: string }>;
   }>;
 }) {
   const opportunities = (row.opportunities ?? []).map((o) => ({
@@ -71,7 +88,36 @@ function serializeClient(row: {
     active: o.active,
     stage: o.stage?.name ?? null,
     stageId: o.stage?.id ?? null,
+    stageType: o.stage?.stageType ?? null,
+    updatedAt: o.updatedAt,
+    ownerName: o.owner?.name?.trim() || o.owner?.email || null,
   }));
+  const openDeals = opportunities.filter((o) =>
+    isOpenDeal({
+      active: o.active,
+      status: o.status,
+      stage: { name: o.stage, stageType: o.stageType },
+    }),
+  );
+  const opportunityAmount = openDeals.reduce((s, o) => s + o.amount, 0);
+  const ownerName =
+    openDeals.find((o) => o.ownerName)?.ownerName ||
+    opportunities.find((o) => o.ownerName)?.ownerName ||
+    null;
+  const lastContactAt = opportunities.reduce<Date | null>((latest, o) => {
+    if (!o.updatedAt) return latest;
+    if (!latest || o.updatedAt > latest) return o.updatedAt;
+    return latest;
+  }, null);
+  const balance = (row.contracts ?? []).reduce((sum, c) => {
+    const invoices = c.invoices ?? [];
+    return (
+      sum +
+      invoices
+        .filter((inv) => !inv.status || inv.status === "AWAITING_PAYMENT")
+        .reduce((s, inv) => s + toNumber(inv.totalAmount), 0)
+    );
+  }, 0);
   const contracts = (row.contracts ?? []).map((c) => ({
     id: c.id,
     contractNumber: c.contractNumber,
@@ -88,7 +134,11 @@ function serializeClient(row: {
     order: row.order,
     status: row.status,
     customFields: row.customFields ?? null,
-    opportunityCount: row._count?.opportunities ?? opportunities.length,
+    opportunityCount: openDeals.length,
+    opportunityAmount,
+    ownerName,
+    lastContactAt,
+    balance,
     contacts: row.contacts ?? [],
     opportunities,
     contracts,
@@ -256,6 +306,34 @@ router.get("/", async (req: AuthRequest, res) => {
         contacts: {
           orderBy: [{ order: "asc" }, { name: "asc" }],
         },
+        opportunities: {
+          orderBy: [{ updatedAt: "desc" }],
+          select: {
+            id: true,
+            name: true,
+            amount: true,
+            currency: true,
+            status: true,
+            active: true,
+            updatedAt: true,
+            owner: { select: { name: true, email: true } },
+            stage: { select: { id: true, name: true, stageType: true } },
+          },
+        },
+        contracts: {
+          select: {
+            id: true,
+            contractNumber: true,
+            title: true,
+            status: true,
+            consumed: true,
+            contractValue: true,
+            invoices: {
+              where: { status: "AWAITING_PAYMENT" },
+              select: { totalAmount: true, status: true },
+            },
+          },
+        },
         _count: { select: { opportunities: true } },
       },
     });
@@ -371,7 +449,9 @@ router.get("/:id", async (req, res) => {
             currency: true,
             status: true,
             active: true,
-            stage: { select: { id: true, name: true } },
+            updatedAt: true,
+            owner: { select: { name: true, email: true } },
+            stage: { select: { id: true, name: true, stageType: true } },
           },
         },
         contracts: {
@@ -383,6 +463,10 @@ router.get("/:id", async (req, res) => {
             status: true,
             consumed: true,
             contractValue: true,
+            invoices: {
+              where: { status: "AWAITING_PAYMENT" },
+              select: { totalAmount: true, status: true },
+            },
           },
         },
         _count: { select: { opportunities: true, contracts: true } },

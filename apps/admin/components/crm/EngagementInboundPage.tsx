@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Plus } from "lucide-react";
 import { adminFetch } from "@/lib/admin-api";
 import { ClientsOnlyGuard } from "@/components/ClientsOnlyGuard";
@@ -26,6 +27,8 @@ type Lead = {
   createdAt: string;
   notes?: string | null;
 };
+
+const INBOUND_SUBTABS = new Set(["inbox", "chatbots", "forms", "storefront"]);
 
 function channelFromSource(source: string) {
   const s = (source || "").toLowerCase();
@@ -70,13 +73,34 @@ function statusTone(label: string) {
   return "bg-zinc-100 text-zinc-700";
 }
 
-/** TIBOSX CRM Screens – 21 Engagement Inbound (backed by inbound leads as engagement rows). */
+function PlaceholderPanel({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="rounded-2xl border border-dashed border-zinc-300 bg-white px-6 py-16 text-center dark:border-zinc-600 dark:bg-gray-900">
+      <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{title}</h3>
+      <p className="mx-auto mt-2 max-w-md text-sm text-zinc-500">{body}</p>
+    </div>
+  );
+}
+
+/** TIBOSX CRM Screens – Engagement (Inbound / Outbound + inbound sub-views). */
 export function EngagementInboundPage() {
+  const searchParams = useSearchParams();
+  const rawTab = (searchParams.get("tab") || "inbound").toLowerCase();
+  const direction = rawTab === "outbound" ? "outbound" : "inbound";
+  const inboundSub =
+    direction === "inbound"
+      ? INBOUND_SUBTABS.has(rawTab)
+        ? rawTab
+        : "inbox"
+      : "inbox";
+
   const [rows, setRows] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [channel, setChannel] = useState("");
   const [owner, setOwner] = useState("");
   const [status, setStatus] = useState("");
+  const [search, setSearch] = useState("");
+  const [showGraphs, setShowGraphs] = useState(true);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -124,6 +148,11 @@ export function EngagementInboundPage() {
     if (channel && r.channel !== channel) return false;
     if (owner && r.handledBy !== owner) return false;
     if (status && r.status !== status) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      const hay = `${r.contact} ${r.company ?? ""} ${r.summary}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
 
@@ -148,95 +177,147 @@ export function EngagementInboundPage() {
         />
 
         <CrmSegmentTabs
-          activeId="inbound"
+          activeId={direction}
           tabs={[
-            { id: "inbound", label: "Inbound", href: "/leads" },
+            { id: "inbound", label: "Inbound", href: "/leads?tab=inbox" },
             { id: "outbound", label: "Outbound", href: "/leads?tab=outbound" },
-            { id: "inbox", label: "Inbox", href: "/leads?tab=inbox" },
-            { id: "chatbots", label: "Chatbots", href: "/leads?tab=chatbots" },
-            { id: "forms", label: "Forms", href: "/leads?tab=forms" },
-            { id: "storefront", label: "Storefront", href: "/leads?tab=storefront" },
           ]}
         />
 
-        <div className="flex flex-wrap gap-3.5">
-          <CrmKpiCard label="Inbound this week" value={String(inboundWeek)} sub="open enquiries" />
-          <CrmKpiCard label="Needs reply" value={String(unanswered)} sub="awaiting response" />
-          <CrmKpiCard label="Missed calls" value="—" sub="not tracked yet" />
-          <CrmKpiCard label="First response" value="—" sub="target 4 h" />
-        </div>
+        {direction === "inbound" ? (
+          <CrmSegmentTabs
+            activeId={inboundSub}
+            tabs={[
+              { id: "inbox", label: "Inbox", href: "/leads?tab=inbox" },
+              { id: "chatbots", label: "Chatbots", href: "/leads?tab=chatbots" },
+              { id: "forms", label: "Forms", href: "/leads?tab=forms" },
+              { id: "storefront", label: "Storefront", href: "/leads?tab=storefront" },
+            ]}
+          />
+        ) : null}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <CrmFilterSelect value={channel} onChange={setChannel} aria-label="Channel">
-            <option value="">All</option>
-            <option value="Call">Calls</option>
-            <option value="Email">Emails</option>
-            <option value="Chat">Chats</option>
-          </CrmFilterSelect>
-          <CrmFilterSelect value={owner} onChange={setOwner} aria-label="Owner">
-            <option value="">All owners</option>
-            {owners.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </CrmFilterSelect>
-          <CrmFilterSelect value={status} onChange={setStatus} aria-label="Status">
-            <option value="">Any status</option>
-            <option value="Unanswered">Unanswered</option>
-            <option value="Replied">Replied</option>
-            <option value="Waiting">Waiting</option>
-          </CrmFilterSelect>
-        </div>
+        {direction === "outbound" ? (
+          <PlaceholderPanel
+            title="Outbound"
+            body="Calls, emails and chats you send will show here. Logging outbound activity is coming next — switch back to Inbound for incoming enquiries."
+          />
+        ) : inboundSub === "chatbots" ? (
+          <PlaceholderPanel
+            title="Chatbots"
+            body="Chatbot conversations will appear in this tab once chatbot capture is connected."
+          />
+        ) : inboundSub === "forms" ? (
+          <PlaceholderPanel
+            title="Forms"
+            body="Website and campaign form submissions will list here once form capture is connected."
+          />
+        ) : inboundSub === "storefront" ? (
+          <PlaceholderPanel
+            title="Storefront"
+            body="Storefront enquiries will appear here once that channel is connected."
+          />
+        ) : (
+          <>
+            {showGraphs ? (
+              <div className="flex flex-wrap gap-3.5">
+                <CrmKpiCard label="Inbound this week" value={String(inboundWeek)} sub="open enquiries" />
+                <CrmKpiCard label="Needs reply" value={String(unanswered)} sub="awaiting response" />
+                <CrmKpiCard label="Missed calls" value="—" sub="not tracked yet" />
+                <CrmKpiCard label="First response" value="—" sub="target 4 h" />
+              </div>
+            ) : null}
 
-        <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-gray-900">
-          {loading ? (
-            <div className="flex h-40 items-center justify-center">
-              <div className="h-8 w-8 animate-spin rounded-full border-2 border-zinc-900 border-t-transparent" />
-            </div>
-          ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-zinc-100 text-left text-xs text-zinc-500 dark:border-zinc-800">
-                  <th className="px-4 py-3 font-medium">Contact</th>
-                  <th className="px-4 py-3 font-medium">Channel</th>
-                  <th className="px-4 py-3 font-medium">Summary</th>
-                  <th className="px-4 py-3 font-medium">Received</th>
-                  <th className="px-4 py-3 font-medium">Handled by</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((row) => (
-                  <tr key={row.id} className="border-b border-zinc-50 last:border-0 dark:border-zinc-800">
-                    <td className="px-4 py-3">
-                      <Link href={`/leads?highlight=${encodeURIComponent(row.id)}`} className="font-semibold hover:underline">
-                        {row.contact}
-                      </Link>
-                      {row.company ? <p className="text-xs text-zinc-500">{row.company}</p> : null}
-                    </td>
-                    <td className="px-4 py-3 text-zinc-600">{row.channel}</td>
-                    <td className="max-w-xs truncate px-4 py-3 text-zinc-700">{row.summary}</td>
-                    <td className="px-4 py-3 text-zinc-500">{row.received}</td>
-                    <td className="px-4 py-3 text-zinc-600">{row.handledBy}</td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${statusTone(row.status)}`}>
-                        {row.status}
-                      </span>
-                    </td>
-                  </tr>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search contacts…"
+                className="h-9 min-w-[12rem] rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-900 dark:border-zinc-600 dark:bg-gray-900 dark:text-zinc-100"
+                aria-label="Search"
+              />
+              <CrmFilterSelect value={channel} onChange={setChannel} aria-label="Channel">
+                <option value="">All</option>
+                <option value="Call">Calls</option>
+                <option value="Email">Emails</option>
+                <option value="Chat">Chats</option>
+              </CrmFilterSelect>
+              <CrmFilterSelect value={owner} onChange={setOwner} aria-label="Owner">
+                <option value="">All owners</option>
+                {owners.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
                 ))}
-                {!filtered.length ? (
-                  <tr>
-                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-zinc-400">
-                      No inbound items match these filters.
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          )}
-        </div>
+              </CrmFilterSelect>
+              <CrmFilterSelect value={status} onChange={setStatus} aria-label="Status">
+                <option value="">Any status</option>
+                <option value="Unanswered">Unanswered</option>
+                <option value="Replied">Replied</option>
+                <option value="Waiting">Waiting</option>
+              </CrmFilterSelect>
+              <button
+                type="button"
+                onClick={() => setShowGraphs((v) => !v)}
+                className="inline-flex h-9 items-center rounded-full border border-zinc-200 bg-white px-3.5 text-sm font-medium text-zinc-900 hover:bg-zinc-50 dark:border-zinc-600 dark:bg-gray-900 dark:text-zinc-100"
+              >
+                {showGraphs ? "Hide graphs" : "Show graphs"}
+              </button>
+            </div>
+
+            <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-gray-900">
+              {loading ? (
+                <div className="flex h-40 items-center justify-center">
+                  <div className="h-8 w-8 animate-spin rounded-full border-2 border-zinc-900 border-t-transparent" />
+                </div>
+              ) : (
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-zinc-100 text-left text-xs text-zinc-500 dark:border-zinc-800">
+                      <th className="px-4 py-3 font-medium">Contact</th>
+                      <th className="px-4 py-3 font-medium">Channel</th>
+                      <th className="px-4 py-3 font-medium">Summary</th>
+                      <th className="px-4 py-3 font-medium">Received</th>
+                      <th className="px-4 py-3 font-medium">Handled by</th>
+                      <th className="px-4 py-3 font-medium">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map((row) => (
+                      <tr key={row.id} className="border-b border-zinc-50 last:border-0 dark:border-zinc-800">
+                        <td className="px-4 py-3">
+                          <Link
+                            href={`/leads?tab=inbox&highlight=${encodeURIComponent(row.id)}`}
+                            className="font-semibold hover:underline"
+                          >
+                            {row.contact}
+                          </Link>
+                          {row.company ? <p className="text-xs text-zinc-500">{row.company}</p> : null}
+                        </td>
+                        <td className="px-4 py-3 text-zinc-600">{row.channel}</td>
+                        <td className="max-w-xs truncate px-4 py-3 text-zinc-700">{row.summary}</td>
+                        <td className="px-4 py-3 text-zinc-500">{row.received}</td>
+                        <td className="px-4 py-3 text-zinc-600">{row.handledBy}</td>
+                        <td className="px-4 py-3">
+                          <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${statusTone(row.status)}`}>
+                            {row.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                    {!filtered.length ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-10 text-center text-sm text-zinc-400">
+                          No inbound items match these filters.
+                        </td>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </ClientsOnlyGuard>
   );

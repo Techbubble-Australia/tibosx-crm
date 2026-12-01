@@ -1,10 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { adminFetch } from "@/lib/admin-api";
 import { ClientsOnlyGuard } from "@/components/ClientsOnlyGuard";
+import {
+  CrmPageHeader,
+  CrmPrimaryButton,
+  CrmSegmentTabs,
+} from "@/components/crm/CrmPageChrome";
 
 type Quote = {
   id: string;
@@ -37,21 +42,48 @@ export default function QuotesPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  const counts = useMemo(() => {
+    const sent = rows.filter((r) => /sent|awaiting|pending/i.test(r.status)).length;
+    const accepted = rows.filter((r) => /accept|won|approved/i.test(r.status)).length;
+    const awaiting = rows.filter((r) => /await|review|approval/i.test(r.status)).length;
+    return { sent, accepted, awaiting, total: rows.length };
+  }, [rows]);
+
   return (
     <ClientsOnlyGuard>
-      <div>
-        <div className="mb-6 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Quotes</h2>
-            <p className="text-sm text-gray-500 dark:text-gray-400">Proposals and commercial quotes.</p>
-          </div>
-          <Link
-            href="/quotes/new"
-            className="inline-flex items-center gap-2 rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 dark:bg-white dark:text-black dark:hover:bg-gray-200"
-          >
-            <Plus className="h-4 w-4" />
-            New quote
-          </Link>
+      <div className="space-y-5">
+        <CrmPageHeader
+          title="Sales"
+          subtitle="Deals, quotes and forecast"
+          actions={
+            <CrmPrimaryButton href="/quotes/new">
+              <Plus className="h-4 w-4" /> New quote
+            </CrmPrimaryButton>
+          }
+        />
+
+        <CrmSegmentTabs
+          activeId="quotes"
+          tabs={[
+            { id: "pipeline", label: "Pipeline", href: "/sales/dashboard" },
+            { id: "quotes", label: "Quotes", href: "/quotes" },
+          ]}
+        />
+
+        <div className="flex flex-wrap gap-3 text-sm text-zinc-600 dark:text-zinc-300">
+          <span className="rounded-full bg-zinc-100 px-3 py-1 dark:bg-zinc-800">
+            Sent <strong className="ml-1 text-zinc-900 dark:text-zinc-100">{counts.sent}</strong>
+          </span>
+          <span className="rounded-full bg-zinc-100 px-3 py-1 dark:bg-zinc-800">
+            Accepted <strong className="ml-1 text-zinc-900 dark:text-zinc-100">{counts.accepted}</strong>
+          </span>
+          <span className="rounded-full bg-zinc-100 px-3 py-1 dark:bg-zinc-800">
+            Awaiting approval{" "}
+            <strong className="ml-1 text-zinc-900 dark:text-zinc-100">{counts.awaiting}</strong>
+          </span>
+          <span className="rounded-full bg-zinc-100 px-3 py-1 dark:bg-zinc-800">
+            Total <strong className="ml-1 text-zinc-900 dark:text-zinc-100">{counts.total}</strong>
+          </span>
         </div>
 
         {loading ? (

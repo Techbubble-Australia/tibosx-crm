@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Plus } from "lucide-react";
 import { adminFetch } from "@/lib/admin-api";
 import { ClientsOnlyGuard } from "@/components/ClientsOnlyGuard";
@@ -49,6 +50,10 @@ function ageDays(iso: string | null | undefined) {
 
 /** TIBOSX CRM Screens – 20 Planning Pipeline board */
 export function PlanningPipelinePage() {
+  const searchParams = useSearchParams();
+  const tabRaw = (searchParams.get("tab") || "deals").toLowerCase();
+  const tab = tabRaw === "appointments" || tabRaw === "tasks" ? tabRaw : "deals";
+
   const [board, setBoard] = useState<BoardData | null>(null);
   const [stats, setStats] = useState<{
     pipelineValue: number;
@@ -70,19 +75,29 @@ export function PlanningPipelinePage() {
         const data = (boardBody.data ?? null) as BoardData | null;
         setBoard(data);
         const k = statsBody.data?.kpis ?? statsBody.kpis ?? {};
-        const opps = (data?.columns ?? []).flatMap((c) => c.opportunities);
-        const active = opps.filter(Boolean);
-        const avgDeal =
-          active.length > 0 ? active.reduce((s, o) => s + (o.amount || 0), 0) / active.length : 0;
-        const ages = active.map((o) => ageDays(o.updatedAt ?? o.nextStepDue)).filter((n): n is number => n != null);
+        const opps = (data?.columns ?? []).flatMap((c) =>
+          c.opportunities.filter(
+            (_o, _i, _arr) => c.stage.stageType !== "won" && c.stage.stageType !== "lost",
+          ),
+        );
+        const ages = opps
+          .map((o) => ageDays(o.updatedAt ?? o.nextStepDue))
+          .filter((n): n is number => n != null);
         const avgAge = ages.length ? Math.round(ages.reduce((a, b) => a + b, 0) / ages.length) : null;
+        // Prefer weighted pipeline; avg deal size from won-stage deals on the board.
+        const wonCols = (data?.columns ?? []).filter((c) => c.stage.stageType === "won");
+        const wonOpps = wonCols.flatMap((c) => c.opportunities);
+        const wonTotal = wonOpps.reduce((s, o) => s + (o.amount || 0), 0);
+        const avgDeal = wonOpps.length > 0 ? wonTotal / wonOpps.length : 0;
+        const winRaw = k.winRateLast90Days;
         setStats({
-          pipelineValue: k.openPipelineAmount ?? active.reduce((s, o) => s + (o.amount || 0), 0),
-          winRate: k.winRateLast90Days ?? null,
+          pipelineValue: k.weightedForecast ?? 0,
+          winRate:
+            winRaw != null ? Number(winRaw) * (Number(winRaw) <= 1 ? 100 : 1) : null,
           avgDeal,
           avgAge,
-          activeDeals: active.length,
-          wonAmount: k.wonThisMonthAmount ?? 0,
+          activeDeals: k.openOpportunityCount ?? opps.length,
+          wonAmount: wonTotal,
         });
       })
       .catch(console.error)
@@ -103,7 +118,7 @@ export function PlanningPipelinePage() {
           subtitle="Manage your deals, appointments and tasks"
           actions={
             <>
-              <CrmGhostButton href="/opportunities/list">Contacts</CrmGhostButton>
+              <CrmGhostButton href="/clients/active">Contacts</CrmGhostButton>
               <CrmPrimaryButton href="/opportunities/new">
                 <Plus className="h-4 w-4" /> New deal
               </CrmPrimaryButton>
@@ -112,7 +127,7 @@ export function PlanningPipelinePage() {
         />
 
         <CrmSegmentTabs
-          activeId="deals"
+          activeId={tab}
           tabs={[
             { id: "deals", label: "Deals", href: "/opportunities" },
             { id: "appointments", label: "Appointments", href: "/opportunities?tab=appointments" },
@@ -120,6 +135,22 @@ export function PlanningPipelinePage() {
           ]}
         />
 
+        {tab === "appointments" ? (
+          <div className="rounded-2xl border border-dashed border-zinc-300 bg-white px-6 py-16 text-center dark:border-zinc-600 dark:bg-gray-900">
+            <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">Appointments</h3>
+            <p className="mx-auto mt-2 max-w-md text-sm text-zinc-500">
+              Week and day schedules for meetings will appear here. Use Deals for the pipeline board in the meantime.
+            </p>
+          </div>
+        ) : tab === "tasks" ? (
+          <div className="rounded-2xl border border-dashed border-zinc-300 bg-white px-6 py-16 text-center dark:border-zinc-600 dark:bg-gray-900">
+            <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">Tasks</h3>
+            <p className="mx-auto mt-2 max-w-md text-sm text-zinc-500">
+              Your tasks and team follow-ups will list here. Use Deals for open opportunities for now.
+            </p>
+          </div>
+        ) : (
+          <>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Sales overview</p>
@@ -161,7 +192,7 @@ export function PlanningPipelinePage() {
           <CrmGhostButton href="/opportunities/list">Filters</CrmGhostButton>
         </div>
 
-        {loading && !board ? (
+        {loading ? (
           <div className="flex h-40 items-center justify-center">
             <div className="h-8 w-8 animate-spin rounded-full border-2 border-zinc-900 border-t-transparent" />
           </div>
@@ -217,6 +248,8 @@ export function PlanningPipelinePage() {
               );
             })}
           </div>
+        )}
+          </>
         )}
       </div>
     </ClientsOnlyGuard>

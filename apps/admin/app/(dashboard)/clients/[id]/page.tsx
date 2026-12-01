@@ -110,6 +110,9 @@ export default function Client360Page() {
   const [contacts, setContacts] = useState<ClientContactInput[]>([]);
   const [creatingUserIndex, setCreatingUserIndex] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
+  const [detailTab, setDetailTab] = useState<
+    "overview" | "activity" | "deals" | "contracts" | "invoices" | "files"
+  >("overview");
   const [invoices, setInvoices] = useState<ClientInvoice[]>([]);
   const [fieldDefs, setFieldDefs] = useState<CustomFieldDef[]>([]);
 
@@ -163,7 +166,13 @@ export default function Client360Page() {
   }, [id]);
 
   const openOpps = useMemo(
-    () => (defaults?.opportunities ?? []).filter((o) => o.active && o.status !== "REJECTED"),
+    () =>
+      (defaults?.opportunities ?? []).filter((o) => {
+        if (!o.active || o.status === "REJECTED" || o.status === "ACCEPTED") return false;
+        const stage = (o.stage || "").toLowerCase();
+        if (stage === "won" || stage === "lost") return false;
+        return true;
+      }),
     [defaults?.opportunities],
   );
   const openOppValue = useMemo(
@@ -361,6 +370,33 @@ export default function Client360Page() {
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-1 border-b border-gray-200 dark:border-gray-700">
+        {(
+          [
+            ["overview", "Overview"],
+            ["activity", "Activity"],
+            ["deals", "Deals"],
+            ["contracts", "Contracts"],
+            ["invoices", "Invoices"],
+            ["files", "Files"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setDetailTab(id)}
+            className={`border-b-2 px-3 py-2 text-sm font-medium ${
+              detailTab === id
+                ? "border-black text-gray-900 dark:border-white dark:text-gray-100"
+                : "border-transparent text-gray-500 hover:text-gray-800"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {detailTab === "overview" ? (
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className={cardClass}>
           <p className="text-[11px] font-medium uppercase tracking-wide text-gray-500">Open opportunities</p>
@@ -394,8 +430,43 @@ export default function Client360Page() {
           <p className="text-xs text-gray-500">not linked</p>
         </div>
       </div>
+      ) : null}
 
-      {editing ? (
+      {detailTab === "files" ? (
+        <div className={cardClass}>
+          <h3 className="font-semibold text-gray-900 dark:text-gray-100">Files</h3>
+          <p className="mt-2 text-sm text-gray-500">
+            Shared files for this client will appear here once file storage is connected.
+          </p>
+        </div>
+      ) : null}
+
+      {detailTab === "invoices" ? (
+        <section className={cardClass}>
+          <h3 className="mb-3 font-semibold text-gray-900 dark:text-gray-100">Invoices</h3>
+          {invoices.length === 0 ? (
+            <p className="text-sm text-gray-400">No invoices yet.</p>
+          ) : (
+            <ul className="space-y-2 text-sm text-gray-700 dark:text-gray-300">
+              {invoices.map((inv) => (
+                <li key={inv.id} className="flex flex-wrap items-center gap-2">
+                  <span className={`${PILL_BASE} bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300`}>
+                    {inv.status}
+                  </span>
+                  <span>
+                    {inv.invoiceNumber} · {formatCrmShortDate(inv.issueDate)} ·{" "}
+                    {formatCrmMoney(inv.totalAmount, inv.currency)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
+
+      {detailTab === "overview" || detailTab === "activity" || detailTab === "deals" || detailTab === "contracts" ? (
+      <>
+      {editing && detailTab === "overview" ? (
         <form
           onSubmit={onSubmit}
           className="space-y-6 rounded-xl border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-900"
@@ -464,9 +535,7 @@ export default function Client360Page() {
             ) : (
               <>
                 <h3 className="font-semibold text-gray-900 dark:text-gray-100">Contacts</h3>
-                <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
-                  Contacts are their own records now, not four fixed form slots
-                </p>
+                <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">People at this client</p>
                 {contacts.length === 0 ? (
                   <p className="text-sm text-gray-400">No contacts yet.</p>
                 ) : (
@@ -606,7 +675,7 @@ export default function Client360Page() {
             </section>
           ) : null}
 
-          {customFieldEntries.length > 0 ? (
+          {customFieldEntries.length > 0 && detailTab === "overview" ? (
             <section className={cardClass}>
               <h3 className="font-semibold text-gray-900 dark:text-gray-100">Custom fields</h3>
               <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">Defined per workspace</p>
@@ -624,6 +693,8 @@ export default function Client360Page() {
           ) : null}
         </div>
       </div>
+      </>
+      ) : null}
     </div>
   );
 }

@@ -195,10 +195,15 @@ router.get("/board", async (req: AuthRequest, res) => {
       },
       include: { stages: { orderBy: { order: "asc" } } },
     });
+    // Open stages: active deals only. Won/Lost columns: include closed deals so the board shows outcomes.
     const where: Prisma.OpportunityWhereInput = {
-      active: true,
       ...(tenantId ? { tenantId } : {}),
       ...(pipeline ? { pipelineId: pipeline.id } : {}),
+      OR: [
+        { active: true },
+        { stage: { stageType: { in: ["won", "lost"] } } },
+        { status: { in: ["ACCEPTED", "REJECTED"] } },
+      ],
     };
     const rows = await prisma.opportunity.findMany({
       where,
@@ -211,13 +216,20 @@ router.get("/board", async (req: AuthRequest, res) => {
     res.json({
       data: {
         pipeline,
-        columns: (pipeline?.stages ?? []).map((stage) => ({
-          stage,
-          opportunities: rows
-            .filter((r) => r.stageId === stage.id)
-            .map(serializeOpportunity),
-        })),
-        unstaged: rows.filter((r) => !r.stageId).map(serializeOpportunity),
+        columns: (pipeline?.stages ?? []).map((stage) => {
+          const isClosedColumn = stage.stageType === "won" || stage.stageType === "lost";
+          return {
+            stage,
+            opportunities: rows
+              .filter((r) => {
+                if (r.stageId !== stage.id) return false;
+                if (isClosedColumn) return true;
+                return r.active;
+              })
+              .map(serializeOpportunity),
+          };
+        }),
+        unstaged: rows.filter((r) => !r.stageId && r.active).map(serializeOpportunity),
       },
     });
   } catch (error) {

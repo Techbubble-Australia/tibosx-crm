@@ -4,8 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import { adminFetch } from "@/lib/admin-api";
 import { getSortedCountryOptions } from "@/lib/country-flags";
 import {
-  OPPORTUNITY_STATUSES,
-  OPPORTUNITY_STATUS_LABELS,
   SALES_CURRENCIES,
   type OpportunityStatus,
 } from "@/lib/opportunity-status";
@@ -212,14 +210,8 @@ export function OpportunityFields({ defaults = {}, presetClientId = "", defaultO
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Current owner: {ownerDisplayName}</p>
           ) : null}
         </div>
-        <div>
-          <label className="mb-1 block text-sm font-medium text-gray-900 dark:text-gray-100">Status <span className="text-red-500">*</span></label>
-          <select name="status" required defaultValue={defaults.status ?? "DRAFT"} className={inputClass}>
-            {OPPORTUNITY_STATUSES.map((status) => (
-              <option key={status} value={status}>{OPPORTUNITY_STATUS_LABELS[status]}</option>
-            ))}
-          </select>
-        </div>
+        {/* Legacy Status is driven by pipeline Stage (won/lost). Keep a hidden value for API compatibility. */}
+        <input type="hidden" name="status" value={defaults.status ?? "DRAFT"} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

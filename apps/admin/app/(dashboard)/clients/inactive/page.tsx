@@ -1,11 +1,7 @@
-import { ClientsListPage } from "@/components/clients/ClientsListPage";
+"use client";
+
+import { ClientsCrmPage } from "@/components/crm/ClientsCrmPage";
 
 export default function InactiveClientsPage() {
-  return (
-    <ClientsListPage
-      statusFilter="INACTIVE"
-      heading="Inactive Clients"
-      description="Clients no longer active in the pipeline."
-    />
-  );
+  return <ClientsCrmPage initialStatus="INACTIVE" />;
 }

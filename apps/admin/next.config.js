@@ -31,6 +31,10 @@ const nextConfig = {
         destination: `${TBOS_ADMIN_ORIGIN}/:path*`,
         permanent: true,
       },
+      { source: "/engagement", destination: "/leads", permanent: false },
+      { source: "/engagement/:path*", destination: "/leads", permanent: false },
+      { source: "/planning", destination: "/opportunities", permanent: false },
+      { source: "/planning/:path*", destination: "/opportunities/:path*", permanent: false },
     ];
   },
 };
