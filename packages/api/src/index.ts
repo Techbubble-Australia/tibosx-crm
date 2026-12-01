@@ -221,7 +221,7 @@ app.use("/api/debug-portal/tickets", authMiddleware, debugPortalTicketRoutes);
 app.use("/api/debug-portal/statuses", authMiddleware, debugPortalStatusRoutes);
 app.use("/api/debug-portal/sprints", authMiddleware, debugPortalSprintRoutes);
 app.use("/api/debug-portal/upload", authMiddleware, uploadRoutes);
-app.use("/api/debug-portal/agent", assertDevEnvMiddleware, debugPortalAgentRoutes);
+app.use("/api/debug-portal/agent", assertDebugToolsEnvMiddleware, debugPortalAgentRoutes);
 app.use(
   "/api/admin/workspace-groups",
   authMiddleware,
