@@ -301,7 +301,8 @@ router.get("/", async (req: AuthRequest, res) => {
     const tenantId = req.tenant?.tenantId;
     const rows = await prisma.client.findMany({
       where: tenantId ? { tenantId } : undefined,
-      orderBy: [{ order: "asc" }, { name: "asc" }],
+      // Clients list is alphabetical by name (manual `order` still used for drag-reorder APIs).
+      orderBy: [{ name: "asc" }],
       include: {
         contacts: {
           orderBy: [{ order: "asc" }, { name: "asc" }],

@@ -116,16 +116,19 @@ export function ClientsCrmPage({
     return [...names].sort((a, b) => a.localeCompare(b));
   }, [rows]);
 
-  const filtered = rows.filter((r) => {
-    if (status && r.status.toUpperCase() !== status.toUpperCase()) return false;
-    if (owner && r.ownerName !== owner) return false;
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      const hay = `${r.name} ${r.country ?? ""} ${r.ownerName ?? ""}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const filtered = rows
+    .filter((r) => {
+      if (status && r.status.toUpperCase() !== status.toUpperCase()) return false;
+      if (owner && r.ownerName !== owner) return false;
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        const hay = `${r.name} ${r.country ?? ""} ${r.ownerName ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
   if (section === "onboarding") {
     return (
